@@ -1,150 +1,38 @@
-# Pterodactyl Webstack v0.1
+# Pterodactyl-WebStack 0.1.2
 
-Ein Pterodactyl-Server pro Website/Domain/Subdomain.
+Eine Website pro Wings-Container. Debian 13 Slim liefert Apache 2.4 mit mod_rewrite, PHP 8.4 über mod_php sowie MariaDB 11.8. phpMyAdmin 5.2.3 kommt aus dem offiziellen Archiv mit SHA256-Prüfung. TLS endet am vorgeschalteten Proxy.
 
-## Stack
+## Bestand aktualisieren
 
-- Apache HTTP Server 2.4
-- PHP 8.4 via Debian 13 default packages and `libapache2-mod-php`
-- `mod_rewrite` enabled
-- `.htaccess` enabled with `AllowOverride All` in `/home/container/public`
-- MariaDB local-only on `127.0.0.1:3306` inside the container
-- phpMyAdmin 5.2.3 always installed and served on a second Apache port
-- TLS termination is external Nginx responsibility
+Vor dem Push die [Update-Anleitung](SECURITY-UPDATES.md) lesen. Das bestehende Egg mit Tag `0.1.0` bekommt die neuen Builds beim nächsten Image-Pull. Das alte Egg bleibt im PHP-Kompatibilitätsmodus. Das neue Egg aktiviert für die Website standardmäßig eingeschränkte PHP-Dateipfade.
 
-## Port model
+## Neue Instanz
 
-- Primary Pterodactyl allocation -> website backend, plain HTTP
-- Second Pterodactyl allocation -> phpMyAdmin backend, plain HTTP
-- MariaDB -> internal container loopback only, no Pterodactyl allocation
+1. Erfolgreichen Build in GitHub Actions abwarten. Wings braucht Lesezugriff auf `ghcr.io/ajoker96/pterodactyl-webstack:0.1.2`. Das Egg liegt in `egg/egg-webstack.json`. Startup als `/opt/webstack/start.sh` belassen.
+2. Zwei unterschiedliche interne TCP-Allocations von 1024 bis 65535 wählen. Beispiel mit `172.18.0.1:15400` für die Website und `172.18.0.1:15404` für phpMyAdmin. `SERVER_PORT` kommt von Wings. `PHPMYADMIN_PORT` im Egg auf die zweite Portnummer setzen. Die tatsächliche Bridge-Adresse und Erreichbarkeit auf der Node prüfen.
+3. Beide Ports vor direktem Internetzugriff schützen. Nur die Website über den [NGINX-Proxy](https://github.com/aJoKer96/Pterodactyl_NGINX-Proxy) veröffentlichen. Das Beispiel `nginx/example-site.conf` ist für einen nativen Host-NGINX gedacht. phpMyAdmin ausschließlich in einem geschützten Verwaltungsnetz bzw. per VPN nutzen. Das Entfernen eines VHosts schließt keinen veröffentlichten Docker-Port.
+4. Unterschiedliche Konten für `DATABASE_USER` und `DATABASE_ADMIN_USER` wählen. Diese Variablen und `DATABASE_NAME` dienen der Erstinitialisierung. Beim ersten Start erzeugt der Stack Zufallspasswörter. Weitere Starts verwenden den Bestand. Auf `[webstack] ready` warten.
+5. Die Beispielseite vor dem Überschreiben intern prüfen. `curl -fsS http://172.18.0.1:15400/__webstack/rewrite-test` sollte `mod_rewrite=ok` liefern. Danach die Website unter `public/` einspielen. Bei fehlender `index.php` oder `.htaccess` erzeugt der Start eine Beispieldatei.
 
-The external Nginx proxy publishes HTTPS/443. Do **not** add TLS to Apache in this stack.
+## Persistente Dateien unter /home/container
 
-## Important security rule
+| Pfad | Zweck |
+| --- | --- |
+| `public/` | Website und eigene .htaccess |
+| `config/app/database.env` | Bei jedem Start erzeugte Kopie nur mit DB_HOST, DB_PORT, DB_NAME, DB_USER und DB_PASSWORD |
+| `config/database.env` | Maßgebliche Zugangsdaten einschließlich Admin und Root. Nur für die Verwaltung |
+| `config/phpmyadmin.secret` | Persistentes Cookie-Geheimnis |
+| `database/` | MariaDB, nur Container-Loopback 127.0.0.1 auf TCP 3306 |
+| `run/`, `tmp/`, `logs/` | Laufzeitdateien, Sitzungen und Logs |
 
-The Pterodactyl backend allocations must not be directly reachable from the Internet. Otherwise the phpMyAdmin allocation remains reachable as `IP:PORT` even when its Nginx route is disabled.
+PHP-Anwendungen können `parse_ini_file('/home/container/config/app/database.env', false, INI_SCANNER_RAW)` nutzen. Nie Zugangsdaten ausgeben oder im Webroot ablegen. Dateien unter `config/app/` sind im eingeschränkten Modus für die Website lesbar.
 
-Recommended options:
+## Konsole
 
-1. Bind the allocations to a private/internal IP that exists on the Wings host, or
-2. use a dedicated dummy/internal interface on the host and proxy to that IP, or
-3. enforce host firewall rules that block external access to the entire backend allocation range.
+`help` zeigt alle erlaubten Befehle. `status` prüft beide Prozesse und eine angemeldete Datenbankabfrage. `check` prüft die Apache-Konfiguration. `versions` zeigt die Softwareversionen. Die Konsole führt keine freien Shell-Befehle aus. Stoppen über das Panel.
 
-Nginx on the same Root server must still be able to reach those ports.
+## Tests
 
-## 1. Put this project into a Git repository
+`bash tests/validate.sh` prüft die Quellen mit Bash und Python 3. `bash validate.sh` startet bei vorhandenem Docker zusätzlich einen lokalen Build und Laufzeittests für beide PHP-Modi mit einem temporären Volume. Die CI prüft die drei PHP-Pakete, die Standardseite, Rewrite, phpMyAdmin per HTTP, eine Datenbankabfrage aus PHP, die Trennung der Konfiguration und den Neustart mit bestehenden Daten.
 
-Example repository name:
-
-`pterodactyl-webstack`
-
-Push the complete directory to GitHub. The included GitHub Actions workflow builds and publishes:
-
-`ghcr.io/<github-user>/pterodactyl-webstack:0.1.0`
-
-Make the GHCR package public, or configure Wings for your private registry.
-
-## 2. Change the Egg image
-
-Open:
-
-`egg/egg-webstack.json`
-
-Replace:
-
-`ghcr.io/replace-me/pterodactyl-webstack:0.1.0`
-
-with your real GHCR image path.
-
-## 3. Import the Egg
-
-In Pterodactyl Admin:
-
-1. Nests -> create/select a `Web Hosting` Nest
-2. Import Egg
-3. import `egg/egg-webstack.json`
-
-Pterodactyl requires a Pterodactyl-compatible image with the `container` user and `/home/container` home/work directory. This image follows that layout.
-
-## 4. Prepare two allocations
-
-Example:
-
-- `10.10.10.1:18081` website
-- `10.10.10.1:18082` phpMyAdmin
-
-Create the server with `18081` as primary allocation and add `18082` as additional allocation.
-
-In Startup variables set:
-
-`PHPMYADMIN_PORT=18082`
-
-This value must exactly match the second allocation. Pterodactyl exposes `SERVER_PORT` for the primary allocation, but does not provide an automatic environment variable for a second allocation.
-
-## 5. Start the server
-
-First boot initializes MariaDB and generates random credentials.
-
-Credentials are written to:
-
-`/home/container/config/database.env`
-
-The file contains:
-
-- application database name/user/password
-- MariaDB admin user/password for phpMyAdmin
-- local MariaDB root password
-
-MariaDB is only bound to `127.0.0.1:3306` inside the container.
-
-## 6. Validate Apache/PHP/mod_rewrite
-
-Direct backend test from the Wings host:
-
-```bash
-curl http://10.10.10.1:18081/
-curl http://10.10.10.1:18081/__webstack/rewrite-test
-```
-
-Expected second response:
-
-`mod_rewrite=ok`
-
-This validates Apache, PHP, `.htaccess`, and `mod_rewrite` together.
-
-## 7. Nginx
-
-Use `nginx/example-site.conf` as the initial manual proxy configuration.
-
-Website route:
-
-`https://example.domain.tld -> http://10.10.10.1:18081`
-
-Optional phpMyAdmin route:
-
-`https://db.example.domain.tld -> http://10.10.10.1:18082`
-
-Disable phpMyAdmin externally by removing/disabling the Nginx `server` block. phpMyAdmin remains running inside the Webstack.
-
-## Persistent directories
-
-- `public/` website files
-- `config/` generated configuration and credentials
-- `database/` MariaDB data directory
-- `logs/` reserved application/log storage
-- `run/` runtime state
-- `tmp/` temporary state
-
-Pterodactyl persists `/home/container`, so database data and credentials survive container recreation/restarts.
-
-## Current v0.1 limitation
-
-`PHPMYADMIN_PORT` must be synchronized manually with the server's second allocation.
-
-A future Pterodactyl extension can create the Webstack server with a primary and secondary allocation, then set `PHPMYADMIN_PORT` to the secondary port automatically and manage both Nginx routes.
-
-## Updating
-
-The base software lives in the Docker image. Rebuild the image to pick up Debian/PHP/MariaDB security updates and a newer phpMyAdmin release, push the new tag, then pull/restart the Pterodactyl server.
-
-For production, prefer immutable version tags such as `0.1.0` instead of only `latest`. Test a new image tag on a staging Webstack before rolling it to existing websites.
+[Wartung, Scans und Wiederherstellung](SECURITY-UPDATES.md)

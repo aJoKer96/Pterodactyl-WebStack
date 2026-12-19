@@ -30,6 +30,7 @@ php_admin_value session.save_path "/home/container/tmp/php-sessions"
 
 <VirtualHost *:${WEB_PORT}>
     DocumentRoot "/home/container/public"
+    ${WEB_SCOPE}
 
     <Directory "/home/container/public">
         Options FollowSymLinks

@@ -1,5 +1,8 @@
 #!/bin/bash
 set -Eeuo pipefail
+umask 077
+source /opt/webstack/credentials.sh
+source /opt/webstack/console.sh
 
 BASE_DIR=/home/container
 PUBLIC_DIR="${BASE_DIR}/public"
@@ -49,7 +52,7 @@ validate_port() {
     local value="$1"
     local label="$2"
 
-    [[ "$value" =~ ^[0-9]+$ ]] \
+    [[ "$value" =~ ^[1-9][0-9]{3,4}$ ]] \
         || fatal "${label} must be numeric"
 
     (( value >= 1024 && value <= 65535 )) \
@@ -60,11 +63,25 @@ validate_identifier "$DATABASE_NAME" "DATABASE_NAME"
 validate_identifier "$DATABASE_USER" "DATABASE_USER"
 validate_identifier "$DATABASE_ADMIN_USER" "DATABASE_ADMIN_USER"
 
+[[ "$DATABASE_USER" != "$DATABASE_ADMIN_USER" ]] || fatal "Choose distinct application and admin users"
+
 validate_port "$WEB_PORT" "SERVER_PORT"
 validate_port "$PMA_PORT" "PHPMYADMIN_PORT"
 
 [[ "$WEB_PORT" != "$PMA_PORT" ]] \
     || fatal "SERVER_PORT and PHPMYADMIN_PORT must be different"
+
+case "${WEBSTACK_PHP_SCOPE:-compat}" in
+    restricted)
+        mkdir -p "$TMP_DIR/web/sessions"
+        chmod 0700 "$TMP_DIR/web" "$TMP_DIR/web/sessions"
+        WEB_SCOPE='Include /opt/webstack/templates/web-scope.conf' ;;
+    compat)
+        WEB_SCOPE=''
+        log 'Compatibility mode. Use config/app/database.env and enable WEBSTACK_PHP_SCOPE=restricted.' ;;
+    *) fatal "WEBSTACK_PHP_SCOPE must be restricted or compat" ;;
+esac
+export WEB_SCOPE
 
 mkdir -p \
     "$PUBLIC_DIR" \
@@ -99,7 +116,7 @@ chmod 0600 "$PMA_SECRET_FILE"
 
 export WEB_PORT PMA_PORT
 
-envsubst '${WEB_PORT} ${PMA_PORT}' \
+envsubst '${WEB_PORT} ${PMA_PORT} ${WEB_SCOPE}' \
     < /opt/webstack/templates/apache2.conf.template \
     > "$APACHE_CONFIG"
 
@@ -131,14 +148,6 @@ RewriteEngine On
 RewriteRule ^__webstack/rewrite-test/?$ index.php?webstack_rewrite=1 [END,QSA]
 HTACCESS
 fi
-
-load_credentials() {
-    [[ -s "$DB_ENV_FILE" ]] \
-        || fatal "Database credentials file is missing: ${DB_ENV_FILE}"
-
-    # shellcheck disable=SC1090
-    source "$DB_ENV_FILE"
-}
 
 write_credentials() {
     local root_password
@@ -196,18 +205,17 @@ wait_for_mariadb_noauth() {
     fatal "MariaDB did not become ready during initial startup"
 }
 
+db_ready() {
+    MYSQL_PWD="$DB_ADMIN_PASSWORD" /usr/bin/mariadb --no-defaults --protocol=tcp \
+        --host=127.0.0.1 --port=3306 --connect-timeout=2 --user="$DB_ADMIN_USER" \
+        --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+}
+
 wait_for_mariadb_auth() {
     local i
 
     for i in $(seq 1 60); do
-        if MYSQL_PWD="$DB_ADMIN_PASSWORD" \
-            /usr/bin/mariadb-admin \
-            --protocol=tcp \
-            --host=127.0.0.1 \
-            --port=3306 \
-            --user="$DB_ADMIN_USER" \
-            ping \
-            --silent >/dev/null 2>&1; then
+        if db_ready; then
 
             return 0
         fi
@@ -276,6 +284,7 @@ shutdown_services() {
     SHUTTING_DOWN=1
 
     log "Stopping webstack..."
+    [[ -z ${CONSOLE_PID:-} ]] || kill "$CONSOLE_PID" 2>/dev/null || true
 
     if [[ -n "$APACHE_PID" ]] \
         && kill -0 "$APACHE_PID" 2>/dev/null; then
@@ -315,10 +324,12 @@ shutdown_services() {
 trap 'shutdown_services 0' INT TERM
 
 if [[ ! -d "$DATABASE_DIR/mysql" ]]; then
+    [[ ! -e "$DB_ENV_FILE" ]] || fatal "Existing credentials but missing database. Check mount or restore backup."
     initialize_database
 fi
 
 load_credentials
+write_app_credentials
 
 if [[ "$DB_NAME" != "$DATABASE_NAME" \
     || "$DB_USER" != "$DATABASE_USER" \
@@ -346,23 +357,10 @@ fi
 
 log "ready web=${WEB_PORT} phpmyadmin=${PMA_PORT} database=127.0.0.1:3306"
 
-console_loop() {
-    local command
-
-    while IFS= read -r command; do
-        [[ -n "$command" ]] || continue
-
-        log "console: ${command}"
-
-        (
-            cd /home/container
-            /bin/bash -lc "$command"
-        ) || log "Command exited with status $?"
-    done
-}
-
-console_loop &
+exec 3<&0
+console_loop <&3 &
 CONSOLE_PID=$!
+exec 3<&-
 
 set +e
 

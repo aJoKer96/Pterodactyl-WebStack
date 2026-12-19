@@ -11,9 +11,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN set -eux; \
     printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; \
     chmod +x /usr/sbin/policy-rc.d; \
-    apt-get update; \
-    apt-get upgrade -y; \
-    apt-get install -y --no-install-recommends \
+    apt-get -o Acquire::Retries=3 update --error-on=any; \
+    apt-get -o Acquire::Retries=3 upgrade -y; \
+    apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
         apache2 \
         ca-certificates \
         curl \
@@ -36,13 +36,15 @@ RUN set -eux; \
     a2enmod mpm_prefork rewrite headers expires; \
     useradd --create-home --home-dir /home/container --shell /bin/bash container; \
     mkdir -p /opt/webstack/phpmyadmin /opt/webstack/templates; \
-    curl -fsSL "https://files.phpmyadmin.net/phpMyAdmin/${PHPMYADMIN_VERSION}/phpMyAdmin-${PHPMYADMIN_VERSION}-all-languages.tar.gz" -o /tmp/phpmyadmin.tar.gz; \
+    curl --retry 3 --retry-all-errors --connect-timeout 15 --max-time 180 -fsSL "https://files.phpmyadmin.net/phpMyAdmin/${PHPMYADMIN_VERSION}/phpMyAdmin-${PHPMYADMIN_VERSION}-all-languages.tar.gz" -o /tmp/phpmyadmin.tar.gz; \
     echo "${PHPMYADMIN_SHA256}  /tmp/phpmyadmin.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/phpmyadmin.tar.gz --strip-components=1 -C /opt/webstack/phpmyadmin; \
     rm -f /tmp/phpmyadmin.tar.gz; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/* /var/lib/mysql/* /var/log/apache2/* /var/log/mysql/*
 
+COPY docker/credentials.sh docker/console.sh /opt/webstack/
+COPY docker/templates/web-scope.conf /opt/webstack/templates/
 COPY docker/entrypoint.sh /opt/webstack/entrypoint.sh
 COPY docker/start.sh /opt/webstack/start.sh
 COPY docker/templates/apache2.conf.template /opt/webstack/templates/apache2.conf.template

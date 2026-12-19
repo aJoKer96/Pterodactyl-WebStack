@@ -4,13 +4,13 @@
     "version": "PTDL_v2",
     "update_url": null
   },
-  "exported_at": "2026-07-08T08:00:00+02:00",
+  "exported_at": "2026-12-19T00:00:00+01:00",
   "name": "Webstack - Apache PHP MariaDB phpMyAdmin",
   "author": "ajoker96@users.noreply.github.com",
   "description": "Single Pterodactyl webstack appliance: Apache/PHP website on the primary allocation, phpMyAdmin on a second allocation, and MariaDB bound only to 127.0.0.1 inside the container. TLS is expected to terminate at an external Nginx reverse proxy.",
   "features": null,
   "docker_images": {
-    "Webstack PHP 8.4": "ghcr.io/ajoker96/pterodactyl-webstack:0.1.0"
+    "Webstack PHP 8.4 (rolling 0.1.2)": "ghcr.io/ajoker96/pterodactyl-webstack:0.1.2"
   },
   "file_denylist": [],
   "startup": "/opt/webstack/start.sh",
@@ -22,7 +22,7 @@
   },
   "scripts": {
     "installation": {
-      "script": "#!/bin/bash\nset -euo pipefail\n\nmkdir -p /mnt/server/public /mnt/server/config /mnt/server/database /mnt/server/logs\n\nif [ ! -f /mnt/server/public/index.php ]; then\ncat > /mnt/server/public/index.php <<'PHP'\n<?php\nheader('Content-Type: text/plain; charset=utf-8');\n\nif (isset($_GET['webstack_rewrite'])) {\n    echo \"mod_rewrite=ok\\n\";\n    exit;\n}\n\necho \"Pterodactyl Webstack OK\\n\";\necho \"PHP=\" . PHP_VERSION . \"\\n\";\necho \"Rewrite test: /__webstack/rewrite-test\\n\";\nPHP\nfi\n\nif [ ! -f /mnt/server/public/.htaccess ]; then\ncat > /mnt/server/public/.htaccess <<'HTACCESS'\nRewriteEngine On\nRewriteRule ^__webstack/rewrite-test/?$ index.php?webstack_rewrite=1 [END,QSA]\nHTACCESS\nfi\n\necho \"Webstack server files prepared.\"",
+      "script": "#!/bin/bash\nset -euo pipefail\numask 077\n\nmkdir -p /mnt/server/public /mnt/server/config /mnt/server/database /mnt/server/logs\n\nif [ ! -f /mnt/server/public/index.php ]; then\ncat > /mnt/server/public/index.php <<'PHP'\n<?php\nheader('Content-Type: text/plain; charset=utf-8');\n\nif (isset($_GET['webstack_rewrite'])) {\n    echo \"mod_rewrite=ok\\n\";\n    exit;\n}\n\necho \"Pterodactyl Webstack OK\\n\";\necho \"PHP=\" . PHP_VERSION . \"\\n\";\necho \"Rewrite test: /__webstack/rewrite-test\\n\";\nPHP\nfi\n\nif [ ! -f /mnt/server/public/.htaccess ]; then\ncat > /mnt/server/public/.htaccess <<'HTACCESS'\nRewriteEngine On\nRewriteRule ^__webstack/rewrite-test/?$ index.php?webstack_rewrite=1 [END,QSA]\nHTACCESS\nfi\n\necho \"Webstack server files prepared.\"",
       "container": "ghcr.io/ptero-eggs/installers:debian",
       "entrypoint": "bash"
     }
@@ -66,6 +66,16 @@
       "user_viewable": true,
       "user_editable": false,
       "rules": "required|regex:/^[A-Za-z0-9_]{1,64}$/",
+      "field_type": "text"
+    },
+    {
+      "name": "Website PHP file access",
+      "description": "restricted limits PHP paths. Migrate website to config/app/database.env first. compat preserves legacy access.",
+      "env_variable": "WEBSTACK_PHP_SCOPE",
+      "default_value": "restricted",
+      "user_viewable": true,
+      "user_editable": false,
+      "rules": "required|in:restricted,compat",
       "field_type": "text"
     }
   ]

@@ -1,0 +1,10 @@
+.env
+/config/
+/database/
+/public/
+/tmp/
+/logs/
+/run/
+*.pem
+*.key
+**/__pycache__/
